@@ -134,6 +134,7 @@ func tunWrite(ifce *water.Interface, cSess *sessdata.ConnSession) {
 
 		_, err = ifce.Write(pl.Data)
 		if err != nil {
+			putPayload(pl)
 			base.Error("tun Write err", err)
 			return
 		}
@@ -157,6 +158,7 @@ func tunRead(ifce *water.Interface, cSess *sessdata.ConnSession) {
 		pl := getPayload()
 		n, err = ifce.Read(pl.Data)
 		if err != nil {
+			putPayload(pl)
 			base.Error("tun Read err", n, err)
 			return
 		}

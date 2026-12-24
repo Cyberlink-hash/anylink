@@ -3,7 +3,6 @@ package handler
 import (
 	"bytes"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -73,14 +72,6 @@ func LinkTunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 开启link
-	cSess := sess.NewConn()
-	if cSess == nil {
-		log.Println(err)
-		w.WriteHeader(http.StatusUnauthorized)
-		return
-	}
-
 	// 客户端信息
 	cstpMtu := r.Header.Get("X-CSTP-MTU")
 	cstpBaseMtu := r.Header.Get("X-CSTP-Base-MTU")
@@ -90,22 +81,30 @@ func LinkTunnel(w http.ResponseWriter, r *http.Request) {
 	exportIp4 := r.Header.Get("X-Cstp-Remote-Address-Ip4")
 	mobile := r.Header.Get("X-Cstp-License")
 
-	cSess.SetMtu(cstpMtu)
-	cSess.MasterSecret = masterSecret
-	cSess.RemoteAddr = r.RemoteAddr
-	cSess.NetworkPolicies, cSess.NetworkPolicyRules = dbdata.LoadNetworkPolicies(cSess.Group, cSess.Username, cSess.RemoteAddr)
-	cSess.UserAgent = strings.ToLower(r.UserAgent())
-	cSess.LocalIp = net.ParseIP(localIp)
 	cstpKeepalive := base.Cfg.CstpKeepalive
 	cstpDpd := base.Cfg.CstpDpd
-	cSess.Client = "pc"
 	if mobile == "mobile" {
-		// 手机客户端
 		cstpKeepalive = base.Cfg.MobileKeepalive
 		cstpDpd = base.Cfg.MobileDpd
-		cSess.Client = "mobile"
 	}
-	cSess.CstpDpd = cstpDpd
+
+	cSess := sess.NewConnWithSetup(func(cSess *sessdata.ConnSession) {
+		cSess.SetMtu(cstpMtu)
+		cSess.MasterSecret = masterSecret
+		cSess.RemoteAddr = r.RemoteAddr
+		cSess.NetworkPolicies, cSess.NetworkPolicyRules = dbdata.LoadNetworkPolicies(cSess.Group, cSess.Username, cSess.RemoteAddr)
+		cSess.UserAgent = strings.ToLower(r.UserAgent())
+		cSess.LocalIp = net.ParseIP(localIp)
+		cSess.CstpDpd = cstpDpd
+		cSess.Client = "pc"
+		if mobile == "mobile" {
+			cSess.Client = "mobile"
+		}
+	})
+	if cSess == nil {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
 
 	dtlsPort := "443"
 	if strings.Contains(base.Cfg.AdvertiseDTLSAddr, ":") {
@@ -239,6 +238,7 @@ func LinkTunnel(w http.ResponseWriter, r *http.Request) {
 	hj := w.(http.Hijacker)
 	conn, bufRW, err := hj.Hijack()
 	if err != nil {
+		cSess.Close()
 		base.Error(err)
 		w.WriteHeader(http.StatusInternalServerError)
 		return
@@ -262,6 +262,7 @@ func LinkTunnel(w http.ResponseWriter, r *http.Request) {
 		err = LinkMacvtap(cSess)
 	}
 	if err != nil {
+		cSess.Close()
 		conn.Close()
 		base.Error(err)
 		return

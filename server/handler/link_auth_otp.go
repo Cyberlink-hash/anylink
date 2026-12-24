@@ -146,7 +146,7 @@ func CreateSession(w http.ResponseWriter, r *http.Request, authSession *AuthSess
 
 	lockManager.UpdateLoginStatus(strings.ToLower(cr.Auth.Username), r.RemoteAddr, true) // 更新登录成功状态
 
-	sess := sessdata.NewSession("")
+	sess := sessdata.NewPendingSession("")
 	sess.UserId = userID
 	sess.Username = cr.Auth.Username
 	sess.Group = cr.GroupSelect
@@ -177,6 +177,7 @@ func CreateSession(w http.ResponseWriter, r *http.Request, authSession *AuthSess
 	sess.MacHw = macHw
 	// 统一macAddr的格式
 	sess.MacAddr = macHw.String()
+	sess.Register()
 
 	other := &dbdata.SettingOther{}
 	dbdata.SettingGet(other)

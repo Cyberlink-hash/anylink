@@ -144,12 +144,12 @@ func allTapWrite(ifce LinkDriver, cSess *sessdata.ConnSession) {
 			}
 			ipSrc := waterutil.IPv4Source(pl.Data)
 			if !ipSrc.Equal(cSess.IpAddr) {
-				// 非分配给客户端ip，直接丢弃
+				putPayload(pl)
 				continue
 			}
 
 			if waterutil.IsIPv6(pl.Data) {
-				// 过滤掉IPv6的数据
+				putPayload(pl)
 				continue
 			}
 
@@ -180,6 +180,7 @@ func allTapWrite(ifce LinkDriver, cSess *sessdata.ConnSession) {
 		// fmt.Println("write:", packet)
 		_, err = ifce.Write(frame)
 		if err != nil {
+			putPayload(pl)
 			base.Error("tap Write err", err)
 			return
 		}

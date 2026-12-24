@@ -9,6 +9,7 @@ import (
 
 	"github.com/bjdgyc/anylink/base"
 	"github.com/bjdgyc/anylink/dbdata"
+	"github.com/bjdgyc/anylink/pkg/utils"
 	"github.com/bjdgyc/anylink/sessdata"
 	"github.com/xlzd/gotp"
 )
@@ -32,7 +33,8 @@ func TestDeviceBindingRequiresCompleteAuthentication(t *testing.T) {
 	if err := dbdata.Add(&group); err != nil {
 		t.Fatal(err)
 	}
-	user := dbdata.User{Username: "device-auth", PinCode: "test-password", OtpSecret: "JBSWY3DPEHPK3PXP", Status: 1, Groups: []string{group.Name}}
+	// Repeated runs share the OTP replay cache, even with separate databases.
+	user := dbdata.User{Username: "device-auth-" + utils.RandomHex(6), PinCode: "test-password", OtpSecret: "JBSWY3DPEHPK3PXP", Status: 1, Groups: []string{group.Name}}
 	if err := dbdata.Add(&user); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +68,7 @@ func TestDeviceBindingRequiresCompleteAuthentication(t *testing.T) {
 		}
 	}
 	login := func(password string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`<config-auth type="auth-reply"><group-select>device-test</group-select><device-id unique-id-global="new-device"/><auth><username>device-auth</username><password>`+password+`</password></auth></config-auth>`))
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`<config-auth type="auth-reply"><group-select>device-test</group-select><device-id unique-id-global="new-device"/><auth><username>`+user.Username+`</username><password>`+password+`</password></auth></config-auth>`))
 		r.Header.Set("User-Agent", "AnyConnect")
 		r.Header.Set("X-Aggregate-Auth", "1")
 		r.Header.Set("X-Transcend-Version", "1")

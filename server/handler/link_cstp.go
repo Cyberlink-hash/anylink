@@ -33,10 +33,12 @@ func readCSTPFrame(r io.Reader, buf []byte) (int, error) {
 
 func LinkCstp(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSession) {
 	base.Debug("LinkCstp connect ip:", cSess.IpAddr, "user:", cSess.Username, "rip:", conn.RemoteAddr())
+	writerDone := make(chan struct{})
 	defer func() {
 		base.Debug("LinkCstp return", cSess.Username, cSess.IpAddr)
 		_ = conn.Close()
 		cSess.Close()
+		<-writerDone
 	}()
 
 	var (
@@ -48,7 +50,10 @@ func LinkCstp(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSessio
 		lastTime  int64
 	)
 
-	go cstpWrite(conn, bufRW, cSess)
+	go func() {
+		defer close(writerDone)
+		cstpWrite(conn, bufRW, cSess)
+	}()
 
 	for {
 
@@ -83,16 +88,15 @@ func LinkCstp(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSessio
 				lastTime = cSess.LastDataTime.Load()
 				if lastTime < (utils.NowSec().Unix() - idle) {
 					base.Warn("IdleTimeout", cSess.Username, cSess.IpAddr, conn.RemoteAddr(), "lastTime", lastTime)
-					sessdata.CloseSess(cSess.Sess.Token, dbdata.UserIdleTimeout)
+					cSess.Logout(dbdata.UserIdleTimeout)
 					return
 				}
 			}
 			continue
 		case 0x05: // DISCONNECT
 			putPayload(pl)
-			cSess.UserLogoutCode = dbdata.UserLogoutClient
 			base.Info("DISCONNECT", cSess.Username, cSess.IpAddr, conn.RemoteAddr(), n)
-			sessdata.CloseSess(cSess.Sess.Token, dbdata.UserLogoutClient)
+			cSess.Logout(dbdata.UserLogoutClient)
 			return
 		case 0x03: // DPD-REQ
 			base.Trace("recv LinkCstp DPD-REQ", cSess.Username, cSess.IpAddr, conn.RemoteAddr(), n, pl.Data[:n])

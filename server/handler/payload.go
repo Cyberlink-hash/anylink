@@ -33,19 +33,14 @@ func payloadIn(cSess *sessdata.ConnSession, pl *sessdata.Payload) bool {
 		}
 	}
 
-	closed := false
-	select {
-	case cSess.PayloadIn <- pl:
-		// Ownership passed to the writer. Only accepted client IP traffic counts.
-		if ipData {
-			cSess.LastDataTime.Store(utils.NowSec().Unix())
-		}
-	case <-cSess.CloseChan:
+	if !cSess.SendInbound(pl) {
 		putPayload(pl)
-		closed = true
+		return true
 	}
-
-	return closed
+	if ipData {
+		cSess.LastDataTime.Store(utils.NowSec().Unix())
+	}
+	return false
 }
 
 func putPayloadInBefore(cSess *sessdata.ConnSession, pl *sessdata.Payload) {
@@ -58,33 +53,21 @@ func putPayloadInBefore(cSess *sessdata.ConnSession, pl *sessdata.Payload) {
 }
 
 func payloadOut(cSess *sessdata.ConnSession, pl *sessdata.Payload) bool {
-	dSess := cSess.GetDtlsSession()
-	if dSess == nil {
-		return payloadOutCstp(cSess, pl)
-	} else {
-		return payloadOutDtls(cSess, dSess, pl)
+	return sendTunnelData(cSess, cSess.GetDtlsSession(), pl)
+}
+
+func sendTunnelData(cSess *sessdata.ConnSession, ds *sessdata.DtlsSession, pl *sessdata.Payload) bool {
+	// If DTLS closed during handoff, send this IP packet over CSTP.
+	if ds != nil && ds.Send(pl) {
+		return false
 	}
+	return payloadOutCstp(cSess, pl)
 }
 
 func payloadOutCstp(cSess *sessdata.ConnSession, pl *sessdata.Payload) bool {
-	closed := false
-
-	select {
-	case cSess.PayloadOutCstp <- pl:
-	case <-cSess.CloseChan:
+	if !cSess.SendCSTP(pl) {
 		putPayload(pl)
-		closed = true
+		return true
 	}
-
-	return closed
-}
-
-func payloadOutDtls(cSess *sessdata.ConnSession, dSess *sessdata.DtlsSession, pl *sessdata.Payload) bool {
-	select {
-	case cSess.PayloadOutDtls <- pl:
-	case <-dSess.CloseChan:
-		putPayload(pl)
-	}
-
 	return false
 }

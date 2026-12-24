@@ -26,10 +26,12 @@ func LinkDtls(conn net.Conn, cSess *sessdata.ConnSession) {
 		return
 	}
 
+	writerDone := make(chan struct{})
 	defer func() {
 		base.Debug("LinkDtls return", cSess.Username, cSess.IpAddr)
 		_ = conn.Close()
 		dSess.Close()
+		<-writerDone
 	}()
 
 	var (
@@ -38,7 +40,10 @@ func LinkDtls(conn net.Conn, cSess *sessdata.ConnSession) {
 		dead = time.Duration(cSess.CstpDpd+5) * time.Second
 	)
 
-	go dtlsWrite(conn, dSess, cSess)
+	go func() {
+		defer close(writerDone)
+		dtlsWrite(conn, dSess, cSess)
+	}()
 
 	for {
 		err = conn.SetReadDeadline(utils.NowSec().Add(dead))
@@ -73,13 +78,14 @@ func LinkDtls(conn net.Conn, cSess *sessdata.ConnSession) {
 			continue
 		case 0x05: // DISCONNECT
 			putPayload(pl)
-			cSess.UserLogoutCode = dbdata.UserLogoutClient
+			cSess.MarkDTLSLogout(dSess)
 			base.Info("DISCONNECT DTLS", cSess.Username, cSess.IpAddr, conn.RemoteAddr())
 			return
 		case 0x03: // DPD-REQ
 			base.Trace("recv LinkDtls DPD-REQ", cSess.Username, cSess.IpAddr, conn.RemoteAddr(), n)
 			pl.PType = 0x04
-			if payloadOutDtls(cSess, dSess, pl) {
+			if !dSess.Send(pl) {
+				putPayload(pl)
 				return
 			}
 			continue
@@ -130,7 +136,7 @@ func dtlsWrite(conn net.Conn, dSess *sessdata.DtlsSession, cSess *sessdata.ConnS
 	for {
 		// dtls优先推送数据
 		select {
-		case pl = <-cSess.PayloadOutDtls:
+		case pl = <-dSess.PayloadOut:
 		case <-dSess.CloseChan:
 			return
 		}

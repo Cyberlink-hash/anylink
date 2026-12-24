@@ -93,7 +93,12 @@ func TestTunnelTrafficAndResume(t *testing.T) {
 			}
 			c.NetworkPolicyRules = map[int][]dbdata.GroupLinkAcl{1: rules}
 
-			testTunnelTraffic(t, c, mode == "DTLS")
+			if mode == "DTLS" {
+				// Rebuild UDP on the same primary connection before falling back to TCP.
+				testTunnelTraffic(t, c, true)
+				testTunnelTraffic(t, c, true)
+			}
+			testTunnelTraffic(t, c, false)
 			if sessdata.Token2Sess(s.Token) != s {
 				t.Fatal("unexpected session eviction")
 			}
@@ -103,7 +108,6 @@ func TestTunnelTrafficAndResume(t *testing.T) {
 
 func testTunnelTraffic(t *testing.T, c *sessdata.ConnSession, dt bool) {
 	a, b := net.Pipe()
-	defer b.Close()
 	b.SetDeadline(time.Now().Add(4 * time.Second))
 	done := make(chan struct{})
 	cmp := sessdata.LzsgoCmp{}
@@ -115,6 +119,14 @@ func testTunnelTraffic(t *testing.T, c *sessdata.ConnSession, dt bool) {
 			LinkDtls(a, c)
 		} else {
 			LinkCstp(a, bufio.NewReadWriter(bufio.NewReader(a), bufio.NewWriter(a)), c)
+		}
+	}()
+	defer func() {
+		_ = b.Close()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("transport did not exit")
 		}
 	}()
 	frame := func(k byte, p []byte) []byte {
@@ -233,8 +245,34 @@ func testTunnelTraffic(t *testing.T, c *sessdata.ConnSession, dt bool) {
 	case <-time.After(time.Second):
 		t.Fatal("read loop stuck")
 	}
-	if dt && !c.IsCurrent() {
+	if dt && (!c.IsCurrent() || c.GetDtlsSession() != nil) {
 		t.Fatal("DTLS close broke primary")
+	}
+}
+
+func TestDTLSQueueReplacement(t *testing.T) {
+	// Run with an active CSTP queue so a stale DTLS send can fall back.
+	c := &sessdata.ConnSession{CloseChan: make(chan struct{}), PayloadOutCstp: make(chan *sessdata.Payload, 1)}
+	old := &sessdata.DtlsSession{CloseChan: make(chan struct{}), PayloadOut: make(chan *sessdata.Payload, 1)}
+	if !old.Send(getPayload()) {
+		t.Fatal("initial send")
+	}
+	pl := getPayload()
+	result := make(chan bool)
+	go func() { result <- sendTunnelData(c, old, pl) }()
+	old.Close()
+	select {
+	case closed := <-result:
+		if closed || len(old.PayloadOut) != 0 || len(c.PayloadOutCstp) != 1 {
+			t.Fatal("lost fallback packet")
+		}
+		got := <-c.PayloadOutCstp
+		if got != pl {
+			t.Fatal("wrong packet delivered")
+		}
+		putPayload(got)
+	case <-time.After(3 * time.Second):
+		t.Fatal("fallback blocked")
 	}
 }
 

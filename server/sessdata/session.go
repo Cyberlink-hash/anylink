@@ -53,19 +53,20 @@ type ConnSession struct {
 	LastDataTime        atomic.Int64 // 最后数据传输时间
 	PayloadIn           chan *Payload
 	PayloadOutCstp      chan *Payload // Cstp的数据
-	PayloadOutDtls      chan *Payload // Dtls的数据
-	// dSess *DtlsSession
-	dSess *atomic.Value
+	gate                payloadGate
+	dSess               *atomic.Value
 	// compress
 	CstpPickCmp CmpEncoding
 	DtlsPickCmp CmpEncoding
 }
 
 type DtlsSession struct {
-	isActive  int32
-	CloseChan chan struct{}
-	closeOnce sync.Once
-	IpAddr    net.IP
+	PayloadOut chan *Payload
+	gate       payloadGate
+	isActive   int32
+	CloseChan  chan struct{}
+	closeOnce  sync.Once
+	IpAddr     net.IP
 }
 
 type Session struct {
@@ -147,35 +148,47 @@ func CloseUserLimittimeSession() {
 }
 
 func NewSession(token string) *Session {
+	s := NewPendingSession(token)
+	s.Register()
+	return s
+}
+
+// Initialize login attributes before the session becomes visible to readers.
+func NewPendingSession(token string) *Session {
 	if token == "" {
 		token = utils.RandomHex(32)
 	}
 
 	// 生成 dtlsn session_id
-	sess := &Session{
+	return &Session{
 		Sid:       fmt.Sprintf("%d", time.Now().Unix()),
 		Token:     token,
 		DtlsSid:   utils.RandomHex(32),
 		LastLogin: time.Now(),
 	}
+}
 
+func (s *Session) Register() {
 	sessMux.Lock()
-	sessions[token] = sess
-	dtlsIds[sess.DtlsSid] = token
+	sessions[s.Token] = s
+	dtlsIds[s.DtlsSid] = s.Token
 	sessMux.Unlock()
-	return sess
 }
 
 func (s *Session) NewConn() *ConnSession {
+	return s.NewConnWithSetup(nil)
+}
+
+func (s *Session) NewConnWithSetup(setup func(*ConnSession)) *ConnSession {
 	s.mux.RLock()
-	active := s.IsActive
+	previous := s.CSess
 	macAddr := s.MacAddr
 	macHw := s.MacHw
 	username := s.Username
 	uniqueMac := s.UniqueMac
 	s.mux.RUnlock()
-	if active {
-		s.CSess.Close()
+	if previous != nil {
+		previous.Close()
 	}
 
 	limit := LimitClient(username, false)
@@ -193,6 +206,8 @@ func (s *Session) NewConn() *ConnSession {
 	group := &dbdata.Group{}
 	err := dbdata.One("Name", s.Group, group)
 	if err != nil {
+		ReleaseIp(ip, macAddr)
+		LimitClient(username, true)
 		base.Error(err)
 		return nil
 	}
@@ -206,7 +221,6 @@ func (s *Session) NewConn() *ConnSession {
 		CloseChan:      make(chan struct{}),
 		PayloadIn:      make(chan *Payload, 64),
 		PayloadOutCstp: make(chan *Payload, 64),
-		PayloadOutDtls: make(chan *Payload, 64),
 		dSess:          &atomic.Value{},
 	}
 	cSess.LastDataTime.Store(time.Now().Unix())
@@ -222,23 +236,43 @@ func (s *Session) NewConn() *ConnSession {
 		cSess.Limit = NewLimitRater(group.Bandwidth, group.Bandwidth)
 	}
 
-	go cSess.ratePeriod()
+	if setup != nil {
+		setup(cSess)
+	}
 
+	// Admission may have been revoked while fetching the group or lease.
+	sessMux.RLock()
 	s.mux.Lock()
-	s.MacAddr = macAddr
-	s.IsActive = true
-	s.CSess = cSess
+	current := sessions[s.Token] == s && s.CSess == nil
+	if current {
+		s.IsActive = true
+		s.CSess = cSess
+	}
 	s.mux.Unlock()
+	sessMux.RUnlock()
+	if !current {
+		ReleaseIp(ip, macAddr)
+		LimitClient(username, true)
+		return nil
+	}
+	go cSess.ratePeriod()
 	return cSess
 }
 
 func (cs *ConnSession) Close() {
+	cs.closeWithCode()
+}
+
+func (cs *ConnSession) closeWithCode(code ...uint8) {
 	cs.closeOnce.Do(func() {
 		base.Info("closeOnce:", cs.IpAddr)
 		cs.Sess.mux.Lock()
 		defer cs.Sess.mux.Unlock()
 
-		close(cs.CloseChan)
+		if len(code) > 0 {
+			cs.UserLogoutCode = code[0]
+		}
+		cs.gate.stop(cs.CloseChan, cs.PayloadIn, cs.PayloadOutCstp)
 		cs.Sess.IsActive = false
 		cs.Sess.LastLogin = time.Now()
 		cs.Sess.CSess = nil
@@ -254,8 +288,21 @@ func (cs *ConnSession) Close() {
 	})
 }
 
+func (cs *ConnSession) MarkDTLSLogout(ds *DtlsSession) {
+	cs.Sess.mux.Lock()
+	defer cs.Sess.mux.Unlock()
+	if cs.Sess.CSess == cs && cs.GetDtlsSession() == ds {
+		cs.UserLogoutCode = dbdata.UserLogoutClient
+	}
+}
+
 // 创建dtls链接
 func (cs *ConnSession) NewDtlsConn() *DtlsSession {
+	cs.Sess.mux.Lock()
+	defer cs.Sess.mux.Unlock()
+	if cs.Sess.CSess != cs {
+		return nil
+	}
 	ds := cs.dSess.Load().(*DtlsSession)
 	isActive := atomic.LoadInt32(&ds.isActive)
 	if isActive > 0 {
@@ -264,10 +311,11 @@ func (cs *ConnSession) NewDtlsConn() *DtlsSession {
 	}
 
 	dSess := &DtlsSession{
-		isActive:  1,
-		CloseChan: make(chan struct{}),
-		closeOnce: sync.Once{},
-		IpAddr:    cs.IpAddr,
+		isActive:   1,
+		PayloadOut: make(chan *Payload, 64),
+		CloseChan:  make(chan struct{}),
+		closeOnce:  sync.Once{},
+		IpAddr:     cs.IpAddr,
 	}
 	cs.dSess.Store(dSess)
 	return dSess
@@ -279,11 +327,14 @@ func (ds *DtlsSession) Close() {
 		base.Info("closeOnce dtls:", ds.IpAddr)
 
 		atomic.StoreInt32(&ds.isActive, -1)
-		close(ds.CloseChan)
+		ds.gate.stop(ds.CloseChan, ds.PayloadOut)
 	})
 }
 
 func (cs *ConnSession) GetDtlsSession() *DtlsSession {
+	if cs.dSess == nil {
+		return nil
+	}
 	ds := cs.dSess.Load().(*DtlsSession)
 	isActive := atomic.LoadInt32(&ds.isActive)
 	if isActive > 0 {
@@ -441,36 +492,53 @@ func DelSess(token string) {
 }
 
 func CloseSess(token string, code ...uint8) {
+	closeSession(token, nil, code...)
+}
+
+// A late disconnect or idle timeout from a replaced tunnel must not log out its successor.
+func (cs *ConnSession) Logout(code uint8) {
+	closeSession(cs.Sess.Token, cs, code)
+}
+
+func closeSession(token string, expected *ConnSession, code ...uint8) {
 	sessMux.Lock()
 	defer sessMux.Unlock()
-	sess, ok := sessions[token]
-	if !ok {
+	s := sessions[token]
+	if s == nil {
+		return
+	}
+	s.mux.RLock()
+	cs := s.CSess
+	lastLogin := s.LastLogin
+	s.mux.RUnlock()
+	if expected != nil && cs != expected {
+		return
+	}
+	// The timeout scan may have selected a sleeping session that has since resumed.
+	if len(code) > 0 && code[0] == dbdata.UserLogoutTimeout &&
+		(cs != nil || time.Since(lastLogin) <= time.Duration(base.Cfg.SessionTimeout)*time.Second) {
 		return
 	}
 
 	delete(sessions, token)
-	delete(dtlsIds, sess.DtlsSid)
-
-	if sess.CSess != nil {
-		if len(code) > 0 {
-			sess.CSess.UserLogoutCode = code[0]
-		}
-		sess.CSess.Close()
+	delete(dtlsIds, s.DtlsSid)
+	if cs != nil {
+		cs.closeWithCode(code...)
 		return
 	}
-	AddUserActLogBySess(sess, code...)
+	AddUserActLogBySess(s, code...)
 }
 
 func CloseCSess(token string) {
 	sessMux.RLock()
 	defer sessMux.RUnlock()
-	sess, ok := sessions[token]
-	if !ok {
-		return
-	}
-
-	if sess.CSess != nil {
-		sess.CSess.Close()
+	if s := sessions[token]; s != nil {
+		s.mux.RLock()
+		cs := s.CSess
+		s.mux.RUnlock()
+		if cs != nil {
+			cs.Close()
+		}
 	}
 }
 
