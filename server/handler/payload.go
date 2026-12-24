@@ -2,9 +2,11 @@ package handler
 
 import (
 	"encoding/binary"
-	"github.com/bjdgyc/anylink/base"
-	"github.com/bjdgyc/anylink/sessdata"
 	"net"
+
+	"github.com/bjdgyc/anylink/base"
+	"github.com/bjdgyc/anylink/pkg/utils"
+	"github.com/bjdgyc/anylink/sessdata"
 )
 
 func validTunnelSource(data []byte, assigned net.IP) bool {
@@ -17,7 +19,8 @@ func validTunnelSource(data []byte, assigned net.IP) bool {
 }
 
 func payloadIn(cSess *sessdata.ConnSession, pl *sessdata.Payload) bool {
-	if pl.LType == sessdata.LTypeIPData && pl.PType == 0x00 {
+	ipData := pl.LType == sessdata.LTypeIPData && pl.PType == 0x00
+	if ipData {
 		if !validTunnelSource(pl.Data, cSess.IpAddr) {
 			putPayload(pl)
 			return false
@@ -33,7 +36,12 @@ func payloadIn(cSess *sessdata.ConnSession, pl *sessdata.Payload) bool {
 	closed := false
 	select {
 	case cSess.PayloadIn <- pl:
+		// Ownership passed to the writer. Only accepted client IP traffic counts.
+		if ipData {
+			cSess.LastDataTime.Store(utils.NowSec().Unix())
+		}
 	case <-cSess.CloseChan:
+		putPayload(pl)
 		closed = true
 	}
 
@@ -64,6 +72,7 @@ func payloadOutCstp(cSess *sessdata.ConnSession, pl *sessdata.Payload) bool {
 	select {
 	case cSess.PayloadOutCstp <- pl:
 	case <-cSess.CloseChan:
+		putPayload(pl)
 		closed = true
 	}
 
@@ -74,6 +83,7 @@ func payloadOutDtls(cSess *sessdata.ConnSession, dSess *sessdata.DtlsSession, pl
 	select {
 	case cSess.PayloadOutDtls <- pl:
 	case <-dSess.CloseChan:
+		putPayload(pl)
 	}
 
 	return false

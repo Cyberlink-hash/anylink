@@ -16,17 +16,18 @@ import (
 
 // Read exactly one frame, leaving subsequent frames in the buffered reader.
 func readCSTPFrame(r io.Reader, buf []byte) (int, error) {
-	if len(buf) < 8 {
+	const header = sessdata.CSTPHeaderSize
+	if len(buf) < header {
 		return 0, io.ErrShortBuffer
 	}
-	if _, err := io.ReadFull(r, buf[:8]); err != nil {
+	if _, err := io.ReadFull(r, buf[:header]); err != nil {
 		return 0, err
 	}
-	end := 8 + int(binary.BigEndian.Uint16(buf[4:6]))
+	end := header + int(binary.BigEndian.Uint16(buf[4:6]))
 	if string(buf[:4]) != "STF\x01" || end > len(buf) {
 		return 0, errors.New("invalid CSTP frame")
 	}
-	_, err := io.ReadFull(r, buf[8:end])
+	_, err := io.ReadFull(r, buf[header:end])
 	return end, err
 }
 
@@ -41,7 +42,6 @@ func LinkCstp(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSessio
 	var (
 		err       error
 		n         int
-		dataLen   uint16
 		dead      = time.Second * time.Duration(cSess.CstpDpd+5)
 		idle      = int64(base.Cfg.IdleTimeout)
 		checkIdle = base.Cfg.IdleTimeout > 0
@@ -76,7 +76,7 @@ func LinkCstp(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSessio
 
 		switch pl.Data[6] {
 		case 0x07: // KEEPALIVE
-			// do nothing
+			putPayload(pl)
 			base.Trace("recv LinkCstp Keepalive", cSess.Username, cSess.IpAddr, conn.RemoteAddr())
 			// 判断超时时间
 			if checkIdle {
@@ -87,7 +87,9 @@ func LinkCstp(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSessio
 					return
 				}
 			}
+			continue
 		case 0x05: // DISCONNECT
+			putPayload(pl)
 			cSess.UserLogoutCode = dbdata.UserLogoutClient
 			base.Info("DISCONNECT", cSess.Username, cSess.IpAddr, conn.RemoteAddr(), n)
 			sessdata.CloseSess(cSess.Sess.Token, dbdata.UserLogoutClient)
@@ -95,45 +97,38 @@ func LinkCstp(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSessio
 		case 0x03: // DPD-REQ
 			base.Trace("recv LinkCstp DPD-REQ", cSess.Username, cSess.IpAddr, conn.RemoteAddr(), n, pl.Data[:n])
 			pl.PType = 0x04
-			// pl.Data = pl.Data[:n]
 			if payloadOutCstp(cSess, pl) {
 				return
 			}
+			continue
 		case 0x04:
+			putPayload(pl)
 			base.Trace("recv LinkCstp DPD-RESP", cSess.Username, cSess.IpAddr, conn.RemoteAddr())
+			continue
 		case 0x08: // decompress
 			if cSess.CstpPickCmp == nil {
+				putPayload(pl)
 				continue
 			}
 			dst := getByteFull()
-			nn, err := cSess.CstpPickCmp.Uncompress(pl.Data[8:], *dst)
-			if err != nil {
+			nn, err := cSess.CstpPickCmp.Uncompress(pl.Data[sessdata.CSTPHeaderSize:], *dst)
+			if err != nil || nn < 0 || nn > BufferSize-sessdata.CSTPHeaderSize {
 				putByte(dst)
+				putPayload(pl)
 				base.Error("cstp decompress error", err, nn)
 				continue
 			}
-			binary.BigEndian.PutUint16(pl.Data[4:6], uint16(nn))
-			pl.Data = append(pl.Data[:8], (*dst)[:nn]...)
+			pl.Data = pl.Data[:nn]
+			copy(pl.Data, (*dst)[:nn])
 			putByte(dst)
-			fallthrough
 		case 0x00: // DATA
-			// 获取数据长度
-			dataLen = binary.BigEndian.Uint16(pl.Data[4:6]) // 4,5
-			// 修复 cstp 数据长度溢出报错
-			if 8+int(dataLen) > BufferSize {
-				base.Error("recv error dataLen", cSess.Username, dataLen)
-				continue
-			}
-			// 去除数据头
-			copy(pl.Data, pl.Data[8:8+dataLen])
-			// 更新切片长度
-			pl.Data = pl.Data[:dataLen]
-			// pl.Data = append(pl.Data[:0], pl.Data[8:8+dataLen]...)
-			if payloadIn(cSess, pl) {
-				return
-			}
-			// 只记录返回正确的数据时间
-			cSess.LastDataTime.Store(utils.NowSec().Unix())
+			pl.Data = append(pl.Data[:0], pl.Data[sessdata.CSTPHeaderSize:]...)
+		default:
+			putPayload(pl)
+			continue
+		}
+		if payloadIn(cSess, pl) {
+			return
 		}
 	}
 }
@@ -159,6 +154,7 @@ func cstpWrite(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSessi
 		}
 
 		if pl.LType != sessdata.LTypeIPData {
+			putPayload(pl)
 			continue
 		}
 
@@ -166,12 +162,12 @@ func cstpWrite(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSessi
 			isCompress := false
 			if cSess.CstpPickCmp != nil && len(pl.Data) > base.Cfg.NoCompressLimit {
 				dst := getByteFull()
-				size, err := cSess.CstpPickCmp.Compress(pl.Data, (*dst)[8:])
+				size, err := cSess.CstpPickCmp.Compress(pl.Data, (*dst)[sessdata.CSTPHeaderSize:])
 				if err == nil && size < len(pl.Data) {
-					copy((*dst)[:8], plHeader)
+					copy((*dst)[:sessdata.CSTPHeaderSize], plHeader)
 					binary.BigEndian.PutUint16((*dst)[4:6], uint16(size))
 					(*dst)[6] = 0x08
-					pl.Data = append(pl.Data[:0], (*dst)[:size+8]...)
+					pl.Data = append(pl.Data[:0], (*dst)[:size+sessdata.CSTPHeaderSize]...)
 					isCompress = true
 				}
 				putByte(dst)
@@ -179,16 +175,16 @@ func cstpWrite(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSessi
 			if !isCompress {
 				// 获取数据长度
 				l := len(pl.Data)
-				if l+8 > cap(pl.Data) {
+				if l+sessdata.CSTPHeaderSize > cap(pl.Data) {
 					putPayload(pl)
 					continue
 				}
 				// 先扩容 +8
-				pl.Data = pl.Data[:l+8]
+				pl.Data = pl.Data[:l+sessdata.CSTPHeaderSize]
 				// 数据后移
-				copy(pl.Data[8:], pl.Data)
+				copy(pl.Data[sessdata.CSTPHeaderSize:], pl.Data)
 				// 添加头信息
-				copy(pl.Data[:8], plHeader)
+				copy(pl.Data[:sessdata.CSTPHeaderSize], plHeader)
 				// 更新头长度
 				binary.BigEndian.PutUint16(pl.Data[4:6], uint16(l))
 			}
@@ -199,12 +195,11 @@ func cstpWrite(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSessi
 		}
 
 		n, err = conn.Write(pl.Data)
+		putPayload(pl)
 		if err != nil {
 			base.Warn("write err", cSess.Username, cSess.IpAddr, err)
 			return
 		}
-
-		putPayload(pl)
 
 		// 限流设置
 		err = cSess.RateLimit(n, false)

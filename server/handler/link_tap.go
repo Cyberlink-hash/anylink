@@ -188,6 +188,11 @@ func allTapWrite(ifce LinkDriver, cSess *sessdata.ConnSession) {
 	}
 }
 
+func hasEthernetHeader(frame ethernet.Frame) bool {
+	// Tagging reads bytes 12–13. Ethertype follows any VLAN tags.
+	return len(frame) >= 14 && len(frame) >= 14+int(frame.Tagging())
+}
+
 func allTapRead(ifce LinkDriver, cSess *sessdata.ConnSession) {
 	defer func() {
 		base.Debug("tapRead return", cSess.IpAddr)
@@ -209,7 +214,7 @@ func allTapRead(ifce LinkDriver, cSess *sessdata.ConnSession) {
 			base.Error("tap Read err", n, err)
 			return
 		}
-		if n < 14 {
+		if !hasEthernetHeader(frame[:n]) {
 			continue
 		}
 		frame = frame[:n]
@@ -223,7 +228,7 @@ func allTapRead(ifce LinkDriver, cSess *sessdata.ConnSession) {
 			// 发送IP数据
 			data = frame.Payload()
 
-			if len(data) < 20 {
+			if len(data) < 20 || len(data) > BufferSize {
 				continue
 			}
 			ip_dst := waterutil.IPv4Destination(data)

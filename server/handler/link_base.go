@@ -5,9 +5,10 @@ import (
 	"os/exec"
 
 	"github.com/bjdgyc/anylink/base"
+	"github.com/bjdgyc/anylink/sessdata"
 )
 
-const BufferSize = 2048
+const BufferSize = sessdata.FrameBufferSize
 
 type ClientRequest struct {
 	XMLName              xml.Name       `xml:"config-auth"`

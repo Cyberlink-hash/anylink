@@ -317,20 +317,25 @@ func (cs *ConnSession) ratePeriod() {
 	}
 }
 
-var MaxMtu = 1460
+const (
+	FrameBufferSize = 2048
+	CSTPHeaderSize  = 8
+	MaxMtu          = 1460 // Default when the server has no explicit MTU.
+)
 
 func (cs *ConnSession) SetMtu(mtu string) {
-	if base.Cfg.Mtu > 0 {
-		MaxMtu = base.Cfg.Mtu
-	}
 	cs.Mtu = MaxMtu
+	if base.Cfg.Mtu > 0 {
+		// The same negotiated IP MTU must fit CSTP when DTLS falls back.
+		cs.Mtu = min(base.Cfg.Mtu, FrameBufferSize-CSTPHeaderSize)
+	}
 
 	mi, err := strconv.Atoi(mtu)
 	if err != nil || mi < 100 {
 		return
 	}
 
-	if mi < MaxMtu {
+	if mi < cs.Mtu {
 		cs.Mtu = mi
 	}
 }

@@ -68,48 +68,49 @@ func LinkDtls(conn net.Conn, cSess *sessdata.ConnSession) {
 
 		switch pl.Data[0] {
 		case 0x07: // KEEPALIVE
-			// do nothing
+			putPayload(pl)
 			base.Trace("recv LinkDtls Keepalive", cSess.Username, cSess.IpAddr, conn.RemoteAddr())
+			continue
 		case 0x05: // DISCONNECT
+			putPayload(pl)
 			cSess.UserLogoutCode = dbdata.UserLogoutClient
 			base.Info("DISCONNECT DTLS", cSess.Username, cSess.IpAddr, conn.RemoteAddr())
 			return
 		case 0x03: // DPD-REQ
 			base.Trace("recv LinkDtls DPD-REQ", cSess.Username, cSess.IpAddr, conn.RemoteAddr(), n)
 			pl.PType = 0x04
-			// 从零开始 可以直接赋值
-			pl.Data = pl.Data[:n]
 			if payloadOutDtls(cSess, dSess, pl) {
 				return
 			}
+			continue
 		case 0x04:
+			putPayload(pl)
 			base.Trace("recv LinkDtls DPD-RESP", cSess.Username, cSess.IpAddr, conn.RemoteAddr())
+			continue
 		case 0x08: // decompress
 			if cSess.DtlsPickCmp == nil {
+				putPayload(pl)
 				continue
 			}
 			dst := getByteFull()
 			nn, err := cSess.DtlsPickCmp.Uncompress(pl.Data[1:], *dst)
-			if err != nil {
+			if err != nil || nn < 0 || nn > BufferSize-1 {
 				putByte(dst)
-				base.Error("dtls decompress error", err, n)
+				putPayload(pl)
+				base.Error("dtls decompress error", err, nn)
 				continue
 			}
-			pl.Data = append(pl.Data[:1], (*dst)[:nn]...)
+			pl.Data = pl.Data[:nn]
+			copy(pl.Data, (*dst)[:nn])
 			putByte(dst)
-			n = nn + 1
-			fallthrough
 		case 0x00: // DATA
-			// 去除数据头
-			// copy(pl.Data, pl.Data[1:n])
-			// 更新切片长度
-			// pl.Data = pl.Data[:n-1]
-			pl.Data = append(pl.Data[:0], pl.Data[1:n]...)
-			if payloadIn(cSess, pl) {
-				return
-			}
-			// 只记录返回正确的数据时间
-			cSess.LastDataTime.Store(utils.NowSec().Unix())
+			pl.Data = append(pl.Data[:0], pl.Data[1:]...)
+		default:
+			putPayload(pl)
+			continue
+		}
+		if payloadIn(cSess, pl) {
+			return
 		}
 
 	}
@@ -135,6 +136,7 @@ func dtlsWrite(conn net.Conn, dSess *sessdata.DtlsSession, cSess *sessdata.ConnS
 		}
 
 		if pl.LType != sessdata.LTypeIPData {
+			putPayload(pl)
 			continue
 		}
 
@@ -175,12 +177,11 @@ func dtlsWrite(conn net.Conn, dSess *sessdata.DtlsSession, cSess *sessdata.ConnS
 			}
 		}
 		n, err := conn.Write(pl.Data)
+		putPayload(pl)
 		if err != nil {
 			base.Warn("write err", cSess.Username, cSess.IpAddr, err)
 			return
 		}
-
-		putPayload(pl)
 
 		// 限流设置
 		err = cSess.RateLimit(n, false)
