@@ -50,10 +50,16 @@ func LinkDtls(conn net.Conn, cSess *sessdata.ConnSession) {
 		pl := getPayload()
 		n, err = conn.Read(pl.Data)
 		if err != nil {
+			putPayload(pl)
 			base.Warn("read hdata: ", cSess.Username, cSess.IpAddr, err)
 			return
 		}
 
+		if n == 0 {
+			putPayload(pl)
+			continue
+		}
+		pl.Data = pl.Data[:n]
 		// 限流设置
 		err = cSess.RateLimit(n, true)
 		if err != nil {
@@ -150,6 +156,10 @@ func dtlsWrite(conn net.Conn, dSess *sessdata.DtlsSession, cSess *sessdata.ConnS
 				// 获取数据长度
 				l := len(pl.Data)
 				// 先扩容 +1
+				if l+1 > cap(pl.Data) {
+					putPayload(pl)
+					continue
+				}
 				pl.Data = pl.Data[:l+1]
 				// 数据后移
 				copy(pl.Data[1:], pl.Data)

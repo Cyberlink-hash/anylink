@@ -1,11 +1,14 @@
 package handler
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bjdgyc/anylink/base"
 	"github.com/bjdgyc/anylink/dbdata"
@@ -14,6 +17,13 @@ import (
 )
 
 func TestDeviceBindingRequiresCompleteAuthentication(t *testing.T) {
+	t.Run("device-id", func(t *testing.T) { checkDeviceLogin(t, nil) })
+	t.Run("certificate", func(t *testing.T) {
+		leaf := &x509.Certificate{Raw: []byte("device"), NotAfter: time.Now().Add(time.Hour)}
+		checkDeviceLogin(t, &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{leaf}}})
+	})
+}
+func checkDeviceLogin(t *testing.T, state *tls.ConnectionState) {
 	base.Test()
 	oldCfg := *base.Cfg
 	defer func() { *base.Cfg = oldCfg }()
@@ -33,6 +43,9 @@ func TestDeviceBindingRequiresCompleteAuthentication(t *testing.T) {
 		t.Fatal(err)
 	}
 	user := dbdata.User{Username: "device-auth", PinCode: "test-password", OtpSecret: "JBSWY3DPEHPK3PXP", Status: 1, Groups: []string{group.Name}}
+	if state != nil {
+		user.Username = "cert-auth"
+	}
 	if err := dbdata.Add(&user); err != nil {
 		t.Fatal(err)
 	}
@@ -65,8 +78,13 @@ func TestDeviceBindingRequiresCompleteAuthentication(t *testing.T) {
 			t.Fatalf("devices=%+v err=%v", m, err)
 		}
 	}
+	deviceXML := `<device-id unique-id-global="new-device"/>`
+	if state != nil {
+		deviceXML = ""
+	}
 	login := func(password string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`<config-auth type="auth-reply"><group-select>device-test</group-select><device-id unique-id-global="new-device"/><auth><username>device-auth</username><password>`+password+`</password></auth></config-auth>`))
+		r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`<config-auth type="auth-reply"><group-select>device-test</group-select>`+deviceXML+`<auth><username>`+user.Username+`</username><password>`+password+`</password></auth></config-auth>`))
+		r.TLS = state
 		r.Header.Set("User-Agent", "AnyConnect")
 		r.Header.Set("X-Aggregate-Auth", "1")
 		r.Header.Set("X-Transcend-Version", "1")
@@ -89,6 +107,7 @@ func TestDeviceBindingRequiresCompleteAuthentication(t *testing.T) {
 	}
 	otp := func(value string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/otp-verification", strings.NewReader(`<config-auth><auth><secondary_password>`+value+`</secondary_password></auth></config-auth>`))
+		r.TLS = state
 		r.AddCookie(cookie)
 		result := httptest.NewRecorder()
 		LinkAuth_otp(result, r)
@@ -109,6 +128,41 @@ func TestDeviceBindingRequiresCompleteAuthentication(t *testing.T) {
 	for _, d := range m.Devices {
 		if d.State == dbdata.DevicePending {
 			pending++
+			if state != nil {
+				if d.KeyKind != "certificate-sha256" {
+					t.Fatal("missing fingerprint")
+				}
+				if err := dbdata.ChangeUserDevices(dbdata.DeviceChange{UserId: user.Id, Revision: m.Policy.Revision, DeviceId: d.Id, Action: "approve"}, "admin"); err != nil {
+					t.Fatal(err)
+				}
+				s := sessdata.NewSession("")
+				defer sessdata.CloseSess(s.Token)
+				s.Username = user.Username
+				s.UserId = user.Id
+				s.CertificateHash = d.KeyHash
+				if err := s.CheckDeviceAccess(); err != nil {
+					t.Fatal(err)
+				}
+				r := httptest.NewRequest(http.MethodConnect, "/CSCOSSLC/tunnel", nil)
+				r.AddCookie(&http.Cookie{Name: "webvpn", Value: "test@" + s.Token})
+				result := httptest.NewRecorder()
+				LinkTunnel(result, r)
+				if result.Code != http.StatusForbidden {
+					t.Fatal("cookie alone allowed")
+				}
+				if err := dbdata.ChangeUserDevices(dbdata.DeviceChange{UserId: user.Id, Revision: m.Policy.Revision + 1, DeviceId: d.Id, Action: "revoke"}, "admin"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := sessdata.ReconcileUserDevices(user.Id, user.Username, []int{d.Id}); err != nil {
+					t.Fatal(err)
+				}
+				r.TLS = state
+				result = httptest.NewRecorder()
+				LinkTunnel(result, r)
+				if result.Code != http.StatusUnauthorized || s.CheckDeviceAccess() == nil {
+					t.Fatal("revoked certificate session accepted")
+				}
+			}
 		}
 	}
 	if pending != 1 {

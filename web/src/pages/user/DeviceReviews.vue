@@ -11,7 +11,7 @@
       <el-table-column prop="username" label="用户名" min-width="120"></el-table-column>
       <el-table-column label="设备绑定" width="105"><template slot-scope="{ row }"><el-tag size="small" :type="row.binding_enabled ? 'success' : 'info'">{{ row.binding_enabled ? '已开启' : '未开启' }}</el-tag></template></el-table-column>
       <el-table-column label="设备 / 系统" min-width="170"><template slot-scope="{ row }"><div>{{ row.label || '未备注' }}</div><div>{{ row.device_type || '未知设备' }} {{ row.platform_version }}</div><small>{{ row.user_agent }}</small></template></el-table-column>
-      <el-table-column label="标识摘要" min-width="170"><template slot-scope="{ row }"><div>{{ row.key_kind }}</div><el-tooltip :content="row.key_hash" placement="top"><span>{{ row.key_hash.slice(0, 16) }}…</span></el-tooltip></template></el-table-column>
+      <el-table-column label="标识摘要" min-width="170"><template slot-scope="{ row }"><div>{{ row.key_kind === 'certificate-sha256' ? '证书 SHA-256' : row.key_kind }}</div><el-tooltip :content="row.key_hash" placement="top"><span>{{ row.key_hash.slice(0, 16) }}…</span></el-tooltip></template></el-table-column>
       <el-table-column prop="remote_addr" label="最近来源 IP" min-width="130"></el-table-column>
       <el-table-column label="申请时间" width="160"><template slot-scope="{ row }">{{ row.requested_at ? tableDateFormat(row, { property: 'requested_at' }) : '未记录' }}</template></el-table-column>
       <el-table-column prop="last_seen" label="最近认证 / 连接" :formatter="tableDateFormat" width="160"></el-table-column>

@@ -2,6 +2,7 @@ package dbdata
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,9 @@ import (
 )
 
 type AuthLdap struct {
+	LDAPS       bool   `json:"ldaps"`
+	Verify      bool   `json:"tls_verify"`
+	CACert      string `json:"ca_cert"`
 	Addr        string `json:"addr"`
 	Tls         bool   `json:"tls"`
 	BindName    string `json:"bind_name"`
@@ -36,7 +40,12 @@ func (auth AuthLdap) checkData(authData map[string]interface{}) error {
 	if err != nil {
 		return errors.New("LDAP配置填写有误")
 	}
-	json.Unmarshal(bodyBytes, &auth)
+	if err := json.Unmarshal(bodyBytes, &auth); err != nil {
+		return err
+	}
+	if _, err := auth.tlsConfig(); err != nil {
+		return err
+	}
 	// 支持域名和IP, 必须填写端口
 	if !ValidateIpPort(auth.Addr) && !ValidateDomainPort(auth.Addr) {
 		return errors.New("LDAP的服务器地址(含端口)填写有误")
@@ -138,24 +147,55 @@ func (auth AuthLdap) getLDAPAuth(g *Group, name string) (AuthLdap, error) {
 	return auth, nil
 }
 
-func (auth AuthLdap) bindLDAPAdmin(name string) (*ldap.Conn, error) {
-	// 检测服务器和端口的可用性
-	con, err := net.DialTimeout("tcp", auth.Addr, 3*time.Second)
-	if err != nil {
-		return nil, fmt.Errorf("%s %s", name, "LDAP服务器连接异常, 请检测服务器和端口")
+func (auth AuthLdap) tlsConfig() (*tls.Config, error) {
+	if auth.LDAPS && auth.Tls {
+		return nil, errors.New("LDAPS 和 StartTLS 只能选择一种")
 	}
-	defer con.Close()
-	// 连接LDAP
-	l, err := ldap.Dial("tcp", auth.Addr)
-	if err != nil {
-		return nil, fmt.Errorf("LDAP连接失败 %s %s", auth.Addr, err.Error())
+	if !auth.LDAPS && !auth.Tls && auth.Verify {
+		return nil, errors.New("请先启用 LDAPS 或 StartTLS")
 	}
-	if auth.Tls {
-		err = l.StartTLS(&tls.Config{InsecureSkipVerify: true})
-		if err != nil {
-			l.Close()
-			return nil, fmt.Errorf("%s LDAP TLS连接失败 %s", name, err.Error())
+	host, _, err := net.SplitHostPort(auth.Addr)
+	if err != nil {
+		return nil, errors.New("LDAP 服务器地址必须包含端口")
+	}
+	// Historical StartTLS settings omitted tls_verify.
+	cfg := &tls.Config{ServerName: host, InsecureSkipVerify: !auth.Verify}
+	if strings.TrimSpace(auth.CACert) != "" {
+		if !auth.Verify {
+			return nil, errors.New("配置 CA 时需开启证书校验")
 		}
+		cfg.RootCAs = x509.NewCertPool()
+		if !cfg.RootCAs.AppendCertsFromPEM([]byte(auth.CACert)) {
+			return nil, errors.New("LDAP CA 证书必须为 PEM 格式")
+		}
+	}
+	return cfg, nil
+}
+
+func (auth AuthLdap) bindLDAPAdmin(name string) (*ldap.Conn, error) {
+	cfg, err := auth.tlsConfig()
+	if err != nil {
+		return nil, err
+	}
+	dialer := &net.Dialer{Timeout: 3 * time.Second}
+	var conn net.Conn
+	if auth.LDAPS {
+		conn, err = tls.DialWithDialer(dialer, "tcp", auth.Addr, cfg)
+	} else {
+		conn, err = dialer.Dial("tcp", auth.Addr)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("LDAP 连接失败: %w", err)
+	}
+	l := ldap.NewConn(conn, auth.LDAPS)
+	l.Start()
+	if auth.Tls {
+		_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+		if err = l.StartTLS(cfg); err != nil {
+			l.Close()
+			return nil, fmt.Errorf("LDAP StartTLS 失败: %w", err)
+		}
+		_ = conn.SetDeadline(time.Time{})
 	}
 	err = l.Bind(auth.BindName, auth.BindPwd)
 	if err != nil {

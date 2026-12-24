@@ -81,9 +81,7 @@ func NetworkPolicySet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = dbdata.SetNetworkPolicy(v)
-	if err != nil {
-		RespError(w, RespInternalErr, err)
+	if !commitChange(w, r, dbdata.PolicyChange{Network: v}, func() error { return dbdata.SetNetworkPolicy(v) }) {
 		return
 	}
 

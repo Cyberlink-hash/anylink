@@ -1,7 +1,7 @@
 <template>
   <el-dialog :title="'设备管理 · ' + user.username" :visible="visible" @close="$emit('close')" width="90%" :close-on-click-modal="false" :show-close="!busy">
     <div v-loading="loading">
-      <el-alert type="info" :closable="false" title="已批准设备仍需密码和 OTP 认证。设备标识由客户端上报，不代表硬件认证；未提供标识的 OpenConnect 等客户端在开启绑定后无法连接。"></el-alert>
+      <el-alert type="info" :closable="false" title="已批准设备仍需密码和 OTP 认证。无设备 ID 的客户端可使用受信任的客户端证书登记（需配置 device_ca）。审批前请核对证书 SHA-256 指纹。"></el-alert>
       <div class="device-actions">
         <el-tag :type="policy.enabled ? 'success' : 'info'">设备绑定：{{ policy.enabled ? '已开启' : '未开启' }}</el-tag>
         <span>已批准 {{ approvedDevices.length }} 台 · 待审批 {{ pendingCount }} 台</span>
@@ -28,7 +28,7 @@
         </el-table-column>
         <el-table-column label="绑定标识" min-width="180">
           <template slot-scope="{ row }">
-            <div>{{ row.key_kind }}</div>
+            <div>{{ row.key_kind === 'certificate-sha256' ? '证书 SHA-256' : row.key_kind }}</div>
             <el-popover placement="top" width="460" trigger="click">
               <div class="device-hash">{{ row.key_hash }}</div>
               <el-button slot="reference" type="text" size="mini">{{ row.key_hash.slice(0, 16) }}…</el-button>
@@ -120,7 +120,7 @@ export default {
     },
     enable() {
       const ids = this.selected.map(row => row.id);
-      this.$confirm('确认已核实所选设备？开启后只允许已批准设备连接，未批准设备及无标识客户端的现有连接将被断开。', '开启设备绑定').then(() => this.change('enable', { device_ids: ids })).catch(() => {});
+      this.$confirm('确认已核实所选设备？开启后只允许已批准设备连接，未批准设备及无凭据客户端的现有连接将被断开。', '开启设备绑定').then(() => this.change('enable', { device_ids: ids })).catch(() => {});
     },
     disable() { this.$confirm('关闭后该用户可使用任意设备登录，仍需通过原有身份认证。是否继续？', '关闭设备绑定').then(() => this.change('disable')).catch(() => {}); },
     approve(row) { this.confirmChange('approve', row, '确认已通过可信方式核实设备 #' + row.id + ' 属于该用户，并批准新增？'); },

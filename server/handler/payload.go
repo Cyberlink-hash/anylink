@@ -1,16 +1,31 @@
 package handler
 
 import (
+	"encoding/binary"
 	"github.com/bjdgyc/anylink/base"
 	"github.com/bjdgyc/anylink/sessdata"
+	"net"
 )
+
+func validTunnelSource(data []byte, assigned net.IP) bool {
+	if len(data) < 20 || data[0]>>4 != 4 {
+		return false
+	}
+	header := int(data[0]&15) * 4
+	size := int(binary.BigEndian.Uint16(data[2:4]))
+	return header >= 20 && header <= size && size == len(data) && assigned.Equal(net.IP(data[12:16]))
+}
 
 func payloadIn(cSess *sessdata.ConnSession, pl *sessdata.Payload) bool {
 	if pl.LType == sessdata.LTypeIPData && pl.PType == 0x00 {
+		if !validTunnelSource(pl.Data, cSess.IpAddr) {
+			putPayload(pl)
+			return false
+		}
 		// 进行Acl规则判断
 		check := checkLinkAcl(cSess.Group, pl, cSess.NetworkPolicies, cSess.NetworkPolicyRules)
 		if !check {
-			// 校验不通过直接丢弃
+			putPayload(pl)
 			return false
 		}
 	}

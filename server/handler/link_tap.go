@@ -138,6 +138,10 @@ func allTapWrite(ifce LinkDriver, cSess *sessdata.ConnSession) {
 			// packet := gopacket.NewPacket(frame, layers.LayerTypeEthernet, gopacket.Default)
 			// fmt.Println("wirteArp:", packet)
 		case sessdata.LTypeIPData: // 需要转换成 Ethernet 数据
+			if len(pl.Data) < 20 || len(pl.Data)+14 > cap(frame) {
+				putPayload(pl)
+				continue
+			}
 			ipSrc := waterutil.IPv4Source(pl.Data)
 			if !ipSrc.Equal(cSess.IpAddr) {
 				// 非分配给客户端ip，直接丢弃
@@ -205,6 +209,9 @@ func allTapRead(ifce LinkDriver, cSess *sessdata.ConnSession) {
 			base.Error("tap Read err", n, err)
 			return
 		}
+		if n < 14 {
+			continue
+		}
 		frame = frame[:n]
 
 		switch frame.Ethertype() {
@@ -216,6 +223,9 @@ func allTapRead(ifce LinkDriver, cSess *sessdata.ConnSession) {
 			// 发送IP数据
 			data = frame.Payload()
 
+			if len(data) < 20 {
+				continue
+			}
 			ip_dst := waterutil.IPv4Destination(data)
 			if !ip_dst.Equal(cSess.IpAddr) {
 				// 过滤非本机地址
@@ -236,10 +246,16 @@ func allTapRead(ifce LinkDriver, cSess *sessdata.ConnSession) {
 			}
 
 		case ethernet.ARP:
+			if len(frame.Payload()) < 28 {
+				continue
+			}
 			// 暂时仅实现了ARP协议
 			packet := gopacket.NewPacket(frame, layers.LayerTypeEthernet, gopacket.NoCopy)
 			layer := packet.Layer(layers.LayerTypeARP)
-			arpReq := layer.(*layers.ARP)
+			arpReq, ok := layer.(*layers.ARP)
+			if !ok {
+				continue
+			}
 
 			if !cSess.IpAddr.Equal(arpReq.DstProtAddress) {
 				// 过滤非本机地址

@@ -114,20 +114,7 @@ func saveNetworkPolicyGroups(p *NetworkPolicy) error {
 		}
 	}
 	for _, g := range groups {
-		updated := make([]int, 0, len(g.NetworkPolicyIDs)+1)
-		found := false
-		for _, id := range g.NetworkPolicyIDs {
-			if id == p.Id {
-				found = true
-				if !selected[g.Id] {
-					continue
-				}
-			}
-			updated = append(updated, id)
-		}
-		if selected[g.Id] && !found {
-			updated = append(updated, p.Id)
-		}
+		updated := updatedPolicyIDs(g.NetworkPolicyIDs, p.Id, selected[g.Id])
 		if samePolicyOrder(updated, g.NetworkPolicyIDs) {
 			continue
 		}
@@ -138,4 +125,22 @@ func saveNetworkPolicyGroups(p *NetworkPolicy) error {
 		}
 	}
 	return s.Commit()
+}
+
+func updatedPolicyIDs(ids []int, policyID int, selected bool) []int {
+	updated := make([]int, 0, len(ids)+1)
+	found := false
+	for _, id := range ids {
+		if id == policyID {
+			found = true
+			if !selected {
+				continue
+			}
+		}
+		updated = append(updated, id)
+	}
+	if selected && !found {
+		updated = append(updated, policyID)
+	}
+	return updated
 }

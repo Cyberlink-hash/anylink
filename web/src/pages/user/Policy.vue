@@ -1,7 +1,7 @@
 <template>
   <div>
     <el-card>
-      <el-alert type="info" :closable="false" title="指定组策略优先于所有组策略；继承项直接使用登录组配置。停用指定组策略会回退到所有组策略。修改在重新建立隧道后生效，不主动断开在线用户。"></el-alert>
+      <el-alert type="info" :closable="false" title="指定组策略优先于所有组策略；继承项直接使用登录组配置。停用指定组策略会回退到所有组策略。保存前将预估受影响的会话，确认后这些会话将失效。"></el-alert>
       <el-form :inline="true" style="margin-top:16px" @submit.native.prevent="getData(1)">
         <el-form-item><el-button size="small" type="primary" @click="edit(null)">添加连接策略</el-button><el-button size="small" @click="openPreview()">预览最终配置</el-button></el-form-item>
         <el-form-item label="用户名"><el-input v-model="search" clearable size="small"></el-input></el-form-item>
@@ -65,6 +65,7 @@
 </template>
 
 <script>
+import { saveWithImpact } from '../../plugins/policy-impact';
 import axios from 'axios';
 
 const newForm = () => ({ id: 0, username: '', group_id: null, config_version: 1, status: 1, lan_mode: 'inherit', dns_mode: 'inherit', route_mode: 'inherit', domain_mode: 'inherit', allow_lan: false, no_global_dns: false, client_dns: [], split_dns: [], route_include: [], route_exclude: [], ds_include_domains: '', ds_exclude_domains: '' });
@@ -138,15 +139,15 @@ export default {
       try {
         const value = this.draft();
         const summary = this.modules.map(m => m.label + '：' + (!value.config_version ? '旧版覆盖' : value[m.key + '_mode'] === 'inherit' ? '继承登录组' : '自定义')).join('；');
-        await this.$confirm('用户 ' + value.username + '，范围：' + this.scopeName(value.group_id) + '。' + summary + '。保存后重新建立隧道生效，不会主动断开在线连接。', '确认策略变更');
+        await this.$confirm('用户 ' + value.username + '，范围：' + this.scopeName(value.group_id) + '。' + summary + '。保存后受影响的会话将失效。', '确认策略变更');
         this.saving = true;
-        const { data } = await axios.post('/user/policy/set', value); if (data.code !== 0) { throw new Error(data.msg); }
+        const { data } = await saveWithImpact(this, '/user/policy/set', value); if (data.code !== 0) { throw new Error(data.msg); }
         this.$message.success('策略已保存，重新建立隧道后生效'); this.editing = false; await this.getData(this.page);
       } catch (e) { if (e !== 'cancel' && e !== 'close') { this.$message.error(e.message || '保存失败'); } }
       finally { this.saving = false; }
     },
     async remove(row) {
-      try { await this.$confirm('删除后将回退到其他匹配策略或用户组默认配置，重新建立隧道后生效。确认删除？', '删除策略'); const { data } = await axios.post('/user/policy/del', null, { params: { id: row.id } }); if (data.code !== 0) { throw new Error(data.msg); } await this.getData(this.page); }
+      try { await this.$confirm('删除后将回退到其他匹配策略或用户组默认配置，重新建立隧道后生效。确认删除？', '删除策略'); const { data } = await saveWithImpact(this, '/user/policy/del', null, { params: { id: row.id } }); if (data.code !== 0) { throw new Error(data.msg); } await this.getData(this.page); }
       catch (e) { if (e !== 'cancel' && e !== 'close') { this.$message.error(e.message || '删除失败'); } }
     },
     openPreview(row, unsaved = false) {

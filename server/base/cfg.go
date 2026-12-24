@@ -45,6 +45,7 @@ type ServerConfig struct {
 	ProxyProtocol     bool   `json:"proxy_protocol"`
 	DbType            string `json:"db_type"`
 	DbSource          string `json:"db_source"`
+	DeviceCA          string `json:"device_ca"`
 	CertFile          string `json:"cert_file"`
 	CertKey           string `json:"cert_key"`
 	FilesPath         string `json:"files_path"`

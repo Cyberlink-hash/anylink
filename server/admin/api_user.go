@@ -95,14 +95,12 @@ func UserSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(data.PinCode) < 6 {
+	if r.URL.Query().Get("impact") != "1" && len(data.PinCode) < 6 {
 		data.PinCode = utils.RandomRunes(8)
 		base.Info("用户", data.Username, "随机密码为:", data.PinCode)
 	}
 	plainpwd := data.PinCode
-	err = dbdata.SetUser(data)
-	if err != nil {
-		RespError(w, RespInternalErr, err)
+	if !commitChange(w, r, dbdata.PolicyChange{User: data}, func() error { return dbdata.SetUser(data) }) {
 		return
 	}
 	data.PinCode = plainpwd
@@ -131,9 +129,7 @@ func UserDel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user := dbdata.User{Id: id}
-	err := dbdata.Del(&user)
-	if err != nil {
-		RespError(w, RespInternalErr, err)
+	if !commitChange(w, r, dbdata.PolicyChange{User: &user, Delete: true}, func() error { return dbdata.Del(&user) }) {
 		return
 	}
 	RespSucess(w, nil)

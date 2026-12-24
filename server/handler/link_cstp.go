@@ -3,6 +3,8 @@ package handler
 import (
 	"bufio"
 	"encoding/binary"
+	"errors"
+	"io"
 	"net"
 	"time"
 
@@ -11,6 +13,22 @@ import (
 	"github.com/bjdgyc/anylink/pkg/utils"
 	"github.com/bjdgyc/anylink/sessdata"
 )
+
+// Read exactly one frame, leaving subsequent frames in the buffered reader.
+func readCSTPFrame(r io.Reader, buf []byte) (int, error) {
+	if len(buf) < 8 {
+		return 0, io.ErrShortBuffer
+	}
+	if _, err := io.ReadFull(r, buf[:8]); err != nil {
+		return 0, err
+	}
+	end := 8 + int(binary.BigEndian.Uint16(buf[4:6]))
+	if string(buf[:4]) != "STF\x01" || end > len(buf) {
+		return 0, errors.New("invalid CSTP frame")
+	}
+	_, err := io.ReadFull(r, buf[8:end])
+	return end, err
+}
 
 func LinkCstp(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSession) {
 	base.Debug("LinkCstp connect ip:", cSess.IpAddr, "user:", cSess.Username, "rip:", conn.RemoteAddr())
@@ -42,12 +60,14 @@ func LinkCstp(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSessio
 		}
 		// hdata := make([]byte, BufferSize)
 		pl := getPayload()
-		n, err = bufRW.Read(pl.Data)
+		n, err = readCSTPFrame(bufRW, pl.Data)
 		if err != nil {
+			putPayload(pl)
 			base.Warn("read hdata: ", cSess.Username, cSess.IpAddr, err)
 			return
 		}
 
+		pl.Data = pl.Data[:n]
 		// 限流设置
 		err = cSess.RateLimit(n, true)
 		if err != nil {
@@ -69,7 +89,7 @@ func LinkCstp(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSessio
 			}
 		case 0x05: // DISCONNECT
 			cSess.UserLogoutCode = dbdata.UserLogoutClient
-			base.Info("DISCONNECT", cSess.Username, cSess.IpAddr, conn.RemoteAddr(), n, string(pl.Data[9:n]))
+			base.Info("DISCONNECT", cSess.Username, cSess.IpAddr, conn.RemoteAddr(), n)
 			sessdata.CloseSess(cSess.Sess.Token, dbdata.UserLogoutClient)
 			return
 		case 0x03: // DPD-REQ
@@ -100,7 +120,7 @@ func LinkCstp(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSessio
 			// 获取数据长度
 			dataLen = binary.BigEndian.Uint16(pl.Data[4:6]) // 4,5
 			// 修复 cstp 数据长度溢出报错
-			if 8+dataLen > BufferSize {
+			if 8+int(dataLen) > BufferSize {
 				base.Error("recv error dataLen", cSess.Username, dataLen)
 				continue
 			}
@@ -159,6 +179,10 @@ func cstpWrite(conn net.Conn, bufRW *bufio.ReadWriter, cSess *sessdata.ConnSessi
 			if !isCompress {
 				// 获取数据长度
 				l := len(pl.Data)
+				if l+8 > cap(pl.Data) {
+					putPayload(pl)
+					continue
+				}
 				// 先扩容 +8
 				pl.Data = pl.Data[:l+8]
 				// 数据后移

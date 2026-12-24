@@ -322,8 +322,19 @@
                             :rules="this.ruleForm.auth.type== 'ldap' ? this.rules['auth.ldap.addr'] : [{ required: false }]">
                 <el-input v-model="ruleForm.auth.ldap.addr" placeholder="例如 ip:389 / 域名:389"></el-input>
               </el-form-item>
-              <el-form-item label="开启TLS" prop="auth.ldap.tls">
-                <el-switch v-model="ruleForm.auth.ldap.tls"></el-switch>
+              <el-form-item label="连接方式">
+                <el-radio-group :value="ruleForm.auth.ldap.ldaps ? 'ldaps' : ruleForm.auth.ldap.tls ? 'starttls' : 'plain'" @input="setLDAPTransport">
+                  <el-radio label="plain">LDAP</el-radio>
+                  <el-radio label="starttls">StartTLS</el-radio>
+                  <el-radio label="ldaps">LDAPS</el-radio>
+                </el-radio-group>
+              </el-form-item>
+              <el-form-item v-if="ruleForm.auth.ldap.tls || ruleForm.auth.ldap.ldaps" label="校验证书">
+                <el-switch v-model="ruleForm.auth.ldap.tls_verify" @change="enabled => { if (!enabled) ruleForm.auth.ldap.ca_cert = '' }"></el-switch>
+                <span v-if="!ruleForm.auth.ldap.tls_verify"> 未验证 LDAP 服务器身份</span>
+              </el-form-item>
+              <el-form-item v-if="ruleForm.auth.ldap.tls_verify" label="自定义 CA">
+                <el-input type="textarea" :rows="4" v-model="ruleForm.auth.ldap.ca_cert" placeholder="粘贴 PEM 格式 CA 证书，留空使用系统信任库"></el-input>
               </el-form-item>
               <el-form-item label="管理员 DN" prop="auth.ldap.bind_name"
                             :rules="this.ruleForm.auth.type== 'ldap' ? this.rules['auth.ldap.bind_name'] : [{ required: false }]">
@@ -424,7 +435,7 @@
               <div v-if="!ruleForm.network_policy_ids.length">暂无直接关联，请在保存用户组后到网络策略组页面选择。</div>
             </el-form-item>
             <el-form-item label="权限控制" prop="link_acl">
-              <div class="msg-info">规则从上往下匹配；网络策略不满足则继续下一条。限制资源请配置兜底拒绝规则。修改后重连生效，DNS 53 端口仅在最终路由范围内优先放行。</div>
+              <div class="msg-info">规则从上往下匹配；网络策略不满足则继续下一条。限制资源请配置兜底拒绝规则。保存后受影响的会话将失效，DNS 53 端口仅在最终路由范围内优先放行。</div>
               <el-row class="msg-info">
                 <el-col :span="22">输入CIDR格式如: 192.168.3.0/24
                   协议支持 all,tcp,udp,icmp
@@ -554,6 +565,7 @@
 </template>
 
 <script>
+import { saveWithImpact } from '../../plugins/policy-impact';
 import axios from "axios";
 import draggable from 'vuedraggable'
 
@@ -584,7 +596,7 @@ export default {
         radius: {addr: "", secret: "", nasip: ""},
         ldap: {
           addr: "",
-          tls: false,
+          tls: false, ldaps: false, tls_verify: false, ca_cert: "",
           base_dn: "",
           object_class: "person",
           search_attr: "sAMAccountName",
@@ -671,6 +683,13 @@ export default {
     onEnd: function() {
        window.console.log("onEnd", this.ruleForm.link_acl);
     },
+    setLDAPTransport(mode) {
+      const ldap = this.ruleForm.auth.ldap;
+      ldap.tls = mode === 'starttls';
+      ldap.ldaps = mode === 'ldaps';
+      ldap.tls_verify = mode !== 'plain';
+      if (mode === 'plain') ldap.ca_cert = '';
+    },
     setAuthData(row) {
       if (!row) {
         this.ruleForm.auth = JSON.parse(JSON.stringify(this.defAuth));
@@ -680,9 +699,10 @@ export default {
         row.auth.ldap.object_class = this.defAuth.ldap.object_class;
       }
       this.ruleForm.auth = Object.assign(JSON.parse(JSON.stringify(this.defAuth)), row.auth);
+      this.ruleForm.auth.ldap = Object.assign({}, this.defAuth.ldap, row.auth.ldap);
     },
     handleDel(row) {
-      axios.post('/group/del?id=' + row.id).then(resp => {
+      saveWithImpact(this, '/group/del?id=' + row.id).then(resp => {
         const rdata = resp.data;
         if (rdata.code === 0) {
           this.$message.success(rdata.msg);
@@ -692,6 +712,7 @@ export default {
         }
         console.log(rdata);
       }).catch(error => {
+          if (error === 'cancel' || error === 'close') return;
         this.$message.error('哦，请求出错');
         console.log(error);
       });
@@ -814,7 +835,7 @@ export default {
         if (!this.ruleForm.no_global_dns) {
           this.ruleForm.split_dns = [];
         }
-        axios.post('/group/set', this.ruleForm).then(resp => {
+        saveWithImpact(this, '/group/set', this.ruleForm).then(resp => {
           const rdata = resp.data;
           if (rdata.code === 0) {
             this.$message.success(rdata.msg);
@@ -825,6 +846,7 @@ export default {
           }
           console.log(rdata);
         }).catch(error => {
+          if (error === 'cancel' || error === 'close') return;
           this.$message.error('哦，请求出错');
           console.log(error);
         });

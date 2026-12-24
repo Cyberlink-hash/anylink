@@ -132,6 +132,17 @@ func CompatPolicyDns(p *Policy) {
 func SetGroup(g *Group) error {
 	networkPolicyMux.Lock()
 	defer networkPolicyMux.Unlock()
+	if err := prepareGroup(g); err != nil {
+		return err
+	}
+	g.UpdatedAt = time.Now()
+	if g.Id > 0 {
+		return Set(g)
+	}
+	return Add(g)
+}
+
+func prepareGroup(g *Group) error {
 	var err error
 	if g.Name == "" {
 		return errors.New("用户组名错误")
@@ -357,14 +368,7 @@ func SetGroup(g *Group) error {
 		}
 	}
 
-	g.UpdatedAt = time.Now()
-	if g.Id > 0 {
-		err = Set(g)
-	} else {
-		err = Add(g)
-	}
-
-	return err
+	return nil
 }
 
 func ContainsInPorts(ports map[uint16]int8, port uint16) bool {

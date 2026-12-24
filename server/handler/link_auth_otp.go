@@ -24,8 +24,9 @@ var lockManager = admin.GetLockManager()
 // const maxOtpErrCount = 3
 
 type AuthSession struct {
-	ClientRequest *ClientRequest
-	UserActLog    *dbdata.UserActLog
+	CertificateHash string
+	ClientRequest   *ClientRequest
+	UserActLog      *dbdata.UserActLog
 	// OtpErrCount   atomic.Uint32 // otp错误次数
 }
 
@@ -123,11 +124,19 @@ func CreateSession(w http.ResponseWriter, r *http.Request, authSession *AuthSess
 	cr := authSession.ClientRequest
 	ua := authSession.UserActLog
 
-	userID, err := dbdata.RegisterLoginDevice(cr.Auth.Username, dbdata.DeviceIdentity{
+	identity := dbdata.DeviceIdentity{
 		UniqueIdHash: ua.UniqueIdHash, UniqueIdGlobalHash: ua.UniqueIdGlobalHash,
 		DeviceType: ua.DeviceType, PlatformVersion: ua.PlatformVersion,
 		UserAgent: cr.UserAgent, RemoteAddr: cr.RemoteAddr,
-	})
+	}
+	if identity.UniqueIdHash == "" && identity.UniqueIdGlobalHash == "" {
+		identity.CertificateHash = deviceFingerprint(r)
+		if identity.CertificateHash != authSession.CertificateHash {
+			http.Error(w, "客户端证书已变更，请重新登录", http.StatusForbidden)
+			return
+		}
+	}
+	userID, err := dbdata.RegisterLoginDevice(cr.Auth.Username, identity)
 	if err != nil {
 		message := "设备授权检查失败，请稍后重试"
 		var denied *dbdata.DeviceDeniedError
@@ -148,6 +157,7 @@ func CreateSession(w http.ResponseWriter, r *http.Request, authSession *AuthSess
 
 	sess := sessdata.NewSession("")
 	sess.UserId = userID
+	sess.CertificateHash = identity.CertificateHash
 	sess.Username = cr.Auth.Username
 	sess.Group = cr.GroupSelect
 	oriMac := cr.MacAddressList.MacAddress
