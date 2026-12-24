@@ -121,12 +121,8 @@ func resolvePolicy(username string, groupID int, draft *Policy) (*Policy, error)
 	if err := xdb.Where("LOWER(username) = ? AND status = ?", normalizeUsername(username), 1).Find(&policies); err != nil {
 		return nil, err
 	}
-	return selectPolicy(policies, groupID, draft)
-}
-
-func selectPolicy(policies []Policy, groupID int, draft *Policy) (*Policy, error) {
 	if draft != nil {
-		kept := make([]Policy, 0, len(policies)+1)
+		kept := policies[:0]
 		for _, p := range policies {
 			if p.Id != draft.Id {
 				kept = append(kept, p)

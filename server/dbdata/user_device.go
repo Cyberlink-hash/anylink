@@ -57,7 +57,6 @@ type DeviceAudit struct {
 }
 
 type DeviceIdentity struct {
-	CertificateHash    string
 	UniqueIdHash       string
 	UniqueIdGlobalHash string
 	DeviceType         string
@@ -68,8 +67,6 @@ type DeviceIdentity struct {
 
 func (d UserDevice) Matches(identity DeviceIdentity) bool {
 	switch d.KeyKind {
-	case "certificate-sha256":
-		return d.KeyHash != "" && d.KeyHash == identity.CertificateHash
 	case "unique-id-global":
 		return d.KeyHash != "" && d.KeyHash == identity.UniqueIdGlobalHash
 	case "unique-id":
@@ -82,10 +79,7 @@ func (d DeviceIdentity) key() (string, string) {
 	if d.UniqueIdGlobalHash != "" {
 		return "unique-id-global", d.UniqueIdGlobalHash
 	}
-	if d.UniqueIdHash != "" {
-		return "unique-id", d.UniqueIdHash
-	}
-	return "certificate-sha256", d.CertificateHash
+	return "unique-id", d.UniqueIdHash
 }
 
 var deviceMu sync.Mutex
@@ -148,7 +142,7 @@ func RegisterLoginDevice(username string, identity DeviceIdentity) (int, error) 
 	kind, hash := identity.key()
 	if hash == "" {
 		if p.Enabled {
-			return user.Id, deviceDenied("客户端未提供设备标识或受信任的客户端证书，请联系管理员")
+			return user.Id, deviceDenied("客户端未提供设备标识，请使用支持设备标识的客户端，或联系管理员")
 		}
 		return user.Id, nil
 	}

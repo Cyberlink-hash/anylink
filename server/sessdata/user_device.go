@@ -11,7 +11,7 @@ import (
 var DeviceAccessMu sync.Mutex
 
 func (s *Session) DeviceIdentity() dbdata.DeviceIdentity {
-	return dbdata.DeviceIdentity{CertificateHash: s.CertificateHash, UniqueIdHash: s.UniqueIdHash, UniqueIdGlobalHash: s.UniqueIdGlobalHash}
+	return dbdata.DeviceIdentity{UniqueIdHash: s.UniqueIdHash, UniqueIdGlobalHash: s.UniqueIdGlobalHash}
 }
 
 // ReconcileUserDevices must be called with DeviceAccessMu held, after committing changes.

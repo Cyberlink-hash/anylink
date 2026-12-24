@@ -69,7 +69,6 @@ type DtlsSession struct {
 }
 
 type Session struct {
-	PolicyRemoteAddr   string // Last tunnel source, retained while sleeping.
 	UserId             int
 	mux                sync.RWMutex
 	Sid                string // auth返回的 session-id
@@ -88,7 +87,6 @@ type Session struct {
 	DeviceType         string
 	PlatformVersion    string
 	DeviceIdsCollected bool
-	CertificateHash    string
 	UniqueIdHash       string
 	UniqueIdGlobalHash string
 

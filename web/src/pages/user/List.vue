@@ -227,7 +227,6 @@
 </template>
 
 <script>
-import { saveWithImpact } from '../../plugins/policy-impact';
 import axios from "axios";
 import UserDevices from "./Devices.vue";
 
@@ -347,7 +346,7 @@ export default {
       });
     },
     handleDel(row) {
-      saveWithImpact(this, '/user/del?id=' + row.id).then(resp => {
+      axios.post('/user/del?id=' + row.id).then(resp => {
         var rdata = resp.data
         if (rdata.code === 0) {
           this.$message.success(rdata.msg);
@@ -357,7 +356,6 @@ export default {
         }
         console.log(rdata);
       }).catch(error => {
-          if (error === 'cancel' || error === 'close') return;
         this.$message.error('哦，请求出错');
         console.log(error);
       });
@@ -427,7 +425,7 @@ export default {
         }
 
         // alert('submit!');
-        saveWithImpact(this, '/user/set', this.ruleForm).then(resp => {
+        axios.post('/user/set', this.ruleForm).then(resp => {
           var data = resp.data
           if (data.code === 0) {
             this.$message.success(data.msg);
@@ -438,7 +436,6 @@ export default {
           }
           console.log(data);
         }).catch(error => {
-          if (error === 'cancel' || error === 'close') return;
           this.$message.error('哦，请求出错');
           console.log(error);
         });

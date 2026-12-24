@@ -64,10 +64,6 @@ func LinkTunnel(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	if sess.CertificateHash != "" && sess.CertificateHash != deviceFingerprint(r) {
-		w.WriteHeader(http.StatusForbidden)
-		return
-	}
 	if err := sess.CheckDeviceAccess(); err != nil {
 		w.WriteHeader(http.StatusForbidden)
 		return
@@ -97,7 +93,6 @@ func LinkTunnel(w http.ResponseWriter, r *http.Request) {
 	cSess.SetMtu(cstpMtu)
 	cSess.MasterSecret = masterSecret
 	cSess.RemoteAddr = r.RemoteAddr
-	sess.PolicyRemoteAddr = r.RemoteAddr
 	cSess.NetworkPolicies, cSess.NetworkPolicyRules = dbdata.LoadNetworkPolicies(cSess.Group, cSess.Username, cSess.RemoteAddr)
 	cSess.UserAgent = strings.ToLower(r.UserAgent())
 	cSess.LocalIp = net.ParseIP(localIp)

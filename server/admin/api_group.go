@@ -93,7 +93,9 @@ func GroupSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !commitChange(w, r, dbdata.PolicyChange{Group: v}, func() error { return dbdata.SetGroup(v) }) {
+	err = dbdata.SetGroup(v)
+	if err != nil {
+		RespError(w, RespInternalErr, err)
 		return
 	}
 
@@ -110,7 +112,9 @@ func GroupDel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := dbdata.Group{Id: id}
-	if !commitChange(w, r, dbdata.PolicyChange{Group: &data, Delete: true}, func() error { return dbdata.Del(&data) }) {
+	err := dbdata.Del(&data)
+	if err != nil {
+		RespError(w, RespInternalErr, err)
 		return
 	}
 	RespSucess(w, nil)

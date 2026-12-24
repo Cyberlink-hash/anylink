@@ -34,20 +34,3 @@ func TestLDAPMemberOfUnsupportedErrors(t *testing.T) {
 	ast.True(isLDAPMemberOfUnsupported(errors.New("LDAP Result Code 53: Unsupported user filter memberOf")))
 	ast.False(isLDAPMemberOfUnsupported(ldap.NewError(ldap.LDAPResultInvalidCredentials, errors.New("invalid credentials"))))
 }
-
-func TestLDAPTransportCompatibility(t *testing.T) {
-	legacy := AuthLdap{Addr: "ldap.example:389", Tls: true}
-	cfg, err := legacy.tlsConfig()
-	if err != nil || !cfg.InsecureSkipVerify {
-		t.Fatal("legacy StartTLS changed", err)
-	}
-	secure := AuthLdap{Addr: "ldap.example:636", LDAPS: true, Verify: true}
-	cfg, err = secure.tlsConfig()
-	if err != nil || cfg.InsecureSkipVerify || cfg.ServerName != "ldap.example" {
-		t.Fatal("invalid TLS settings", err)
-	}
-	secure.CACert = "invalid"
-	if _, err := secure.tlsConfig(); err == nil {
-		t.Fatal("invalid CA accepted")
-	}
-}

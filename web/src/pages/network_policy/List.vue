@@ -1,6 +1,6 @@
 <template>
   <div>
-    <el-alert title="在本页面统一选择策略关联的登录用户组。用户名与来源 IP 同时满足才匹配；访问规则按顺序匹配，不得超出最终下发路由范围（按用户连接策略的覆盖或继承结果）。保存后受影响的会话将失效。" type="info" :closable="false"></el-alert>
+    <el-alert title="在本页面统一选择策略关联的登录用户组。用户名与来源 IP 同时满足才匹配；访问规则按顺序匹配，不得超出最终下发路由范围（按用户连接策略的覆盖或继承结果）。修改后重连生效。" type="info" :closable="false"></el-alert>
     <el-button type="primary" @click="edit()" style="margin: 15px 0">新增网络策略</el-button>
     <el-table :data="tableData" border>
       <el-table-column prop="name" label="网络策略"></el-table-column>
@@ -42,7 +42,7 @@
             <el-table-column label="所属关联组"><template slot-scope="{ row }">{{ (row.groups || []).filter(name => effectiveGroupNames.includes(name)).join('、') }}</template></el-table-column>
           </el-table>
           <div>排除名单（{{ form.excluded_usernames.length }} 人）：<span v-if="!form.excluded_usernames.length">无</span><el-tag v-for="name in form.excluded_usernames" :key="name" closable @close="toggleMember(name, true)" style="margin:4px">{{ name }}{{ memberUsers.some(u => u.username === name) ? '' : '（当前不在关联组）' }}</el-tag></div>
-          <div>取消勾选只让该用户跳过本策略，后续策略仍会匹配。排除名单不会因移组或重复选组被清空；重新勾选或移除排除标签可恢复。若存在旧版条件引用，对应组成员也计入并集。受影响的会话将在保存后失效。</div>
+          <div>取消勾选只让该用户跳过本策略，后续策略仍会匹配。排除名单不会因移组或重复选组被清空；重新勾选或移除排除标签可恢复。若存在旧版条件引用，对应组成员也计入并集。变更在重连后生效。</div>
         </el-form-item>
         <el-form-item v-else label="旧版适用用户">
           <el-alert title="旧策略保留原有固定用户名限制。转换为组成员模式后，后续新增成员会自动生效。" type="warning" :closable="false"></el-alert>
@@ -82,7 +82,6 @@
 </template>
 
 <script>
-import { saveWithImpact } from '../../plugins/policy-impact';
 import axios from 'axios'
 
 export default {
@@ -217,16 +216,16 @@ export default {
       const removed = data.original_group_ids.filter(id => !data.group_ids.includes(id))
       try {
         if (data.user_mode === 'group_members' && this.memberUsers.length && !this.selectedMemberCount) await this.$confirm('当前组内所有成员都被排除，会跳过本策略；以后新增成员仍会自动纳入。确认保存？', '当前适用人数为零')
-        if (added.length || removed.length) await this.$confirm('新增关联：' + this.groupNames(added) + '；解除直接关联：' + this.groupNames(removed) + '。已有顺序保持，新关联追加到末尾，受影响的会话将失效。', '确认关联变更')
+        if (added.length || removed.length) await this.$confirm('新增关联：' + this.groupNames(added) + '；解除直接关联：' + this.groupNames(removed) + '。已有顺序保持，新关联追加到末尾，重连后生效。', '确认关联变更')
       } catch (_) { return }
       this.saving = true
-      saveWithImpact(this, '/network_policy/set', data).then(resp => {
+      axios.post('/network_policy/set', data).then(resp => {
         if (resp.data.code === 0) {
           this.dialog = false
-          this.$message.success('已保存')
+          this.$message.success('已保存，重连后生效')
           this.getData()
         } else this.$message.error(resp.data.msg)
-      }).catch(error => { if (error !== 'cancel' && error !== 'close') this.$message.error('保存失败') }).finally(() => { this.saving = false })
+      }).catch(() => this.$message.error('保存失败')).finally(() => { this.saving = false })
     },
     remove(row) {
       this.$confirm('确定删除网络策略“' + row.name + '”？被用户组引用的策略不可删除。', '提示').then(() => {

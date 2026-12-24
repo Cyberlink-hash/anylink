@@ -47,14 +47,6 @@ func normalizePolicyValues(values []string) []string {
 func SetNetworkPolicy(p *NetworkPolicy) error {
 	networkPolicyMux.Lock()
 	defer networkPolicyMux.Unlock()
-	if err := prepareNetworkPolicy(p); err != nil {
-		return err
-	}
-	p.UpdatedAt = time.Now()
-	return saveNetworkPolicyGroups(p)
-}
-
-func prepareNetworkPolicy(p *NetworkPolicy) error {
 	p.Name = strings.TrimSpace(p.Name)
 	if p.Name == "" || len([]rune(p.Name)) > 60 || p.Id < 0 {
 		return errors.New("网络策略名称或Id错误")
@@ -104,7 +96,8 @@ func prepareNetworkPolicy(p *NetworkPolicy) error {
 		}
 		p.CreatedAt = old.CreatedAt
 	}
-	return nil
+	p.UpdatedAt = time.Now()
+	return saveNetworkPolicyGroups(p)
 }
 
 func DeleteNetworkPolicy(id int) error {

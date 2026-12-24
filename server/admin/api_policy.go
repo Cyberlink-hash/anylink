@@ -83,7 +83,9 @@ func PolicySet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !commitChange(w, r, dbdata.PolicyChange{Policy: v}, func() error { return dbdata.SetPolicy(v) }) {
+	err = dbdata.SetPolicy(v)
+	if err != nil {
+		RespError(w, RespInternalErr, err)
 		return
 	}
 
@@ -100,7 +102,9 @@ func PolicyDel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := dbdata.Policy{Id: id}
-	if !commitChange(w, r, dbdata.PolicyChange{Policy: &data, Delete: true}, func() error { return dbdata.Del(&data) }) {
+	err := dbdata.Del(&data)
+	if err != nil {
+		RespError(w, RespInternalErr, err)
 		return
 	}
 	RespSucess(w, nil)

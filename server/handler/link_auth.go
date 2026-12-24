@@ -104,9 +104,8 @@ func LinkAuth(w http.ResponseWriter, r *http.Request) {
 	ua.SetDeviceIds(cr.DeviceId.UniqueId, cr.DeviceId.UniqueIdGlobal)
 
 	sessionData := &AuthSession{
-		CertificateHash: deviceFingerprint(r),
-		ClientRequest:   cr,
-		UserActLog:      ua,
+		ClientRequest: cr,
+		UserActLog:    ua,
 	}
 	// TODO 用户密码校验
 	ext := map[string]interface{}{"mac_addr": cr.MacAddressList.MacAddress}
@@ -193,9 +192,6 @@ func tplRequest(typ int, w io.Writer, data RequestData) {
 func clientAuthError(err error) string {
 	if err == nil {
 		return ""
-	}
-	if strings.HasPrefix(err.Error(), "LDAP 连接失败:") || strings.HasPrefix(err.Error(), "LDAP StartTLS 失败:") {
-		return "LDAP 连接失败，请联系管理员"
 	}
 	msg := clientErrorNetDetailsRe.ReplaceAllString(err.Error(), "")
 	msg = clientErrorAddrRe.ReplaceAllString(msg, "[已隐藏地址]")

@@ -2,9 +2,7 @@ package handler
 
 import (
 	"crypto/sha1"
-	"crypto/sha256"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -73,10 +71,6 @@ func startTls() {
 			return dbdata.GetCertificateBySNI(chi.ServerName)
 		},
 	}
-	if err := configureDeviceCA(tlsConfig, base.Cfg.DeviceCA); err != nil {
-		base.Fatal("加载设备证书 CA 失败", err)
-		return
-	}
 	srv := &http.Server{
 		Addr:         addr,
 		Handler:      initRoute(),
@@ -104,36 +98,6 @@ func startTls() {
 	if err != nil {
 		base.Fatal(err)
 	}
-}
-
-func configureDeviceCA(cfg *tls.Config, path string) error {
-	if path == "" {
-		return nil
-	}
-	pem, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(pem) {
-		return fmt.Errorf("device_ca 必须包含 PEM 格式的 CA 证书")
-	}
-	cfg.ClientCAs = roots
-	cfg.ClientAuth = tls.VerifyClientCertIfGiven
-	return nil
-}
-
-// Only accept a leaf verified by the VPN TLS listener, never a forwarded header.
-func deviceFingerprint(r *http.Request) string {
-	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
-		return ""
-	}
-	leaf := r.TLS.VerifiedChains[0][0]
-	if leaf.IsCA || time.Now().After(leaf.NotAfter) {
-		return ""
-	}
-	sum := sha256.Sum256(leaf.Raw)
-	return hex.EncodeToString(sum[:])
 }
 
 func initRoute() http.Handler {
